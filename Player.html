@@ -1,0 +1,599 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="UTF-8">
+    <title>Движение игрока</title>
+    <style>
+    body {
+        margin: 0;
+        padding: 0;
+        min-height: 100vh;
+        display: flex;
+        justify-content: center;
+        align-items: center;
+        background-color: black;
+    }
+    
+    canvas {
+        border: 1px solid white;
+        display: block;
+    }
+</style>
+</head>
+<body>
+    <canvas id="gameCanvas" width="1200" height="700"></canvas>
+
+
+    <div style="position: fixed; left: 20px; top: 20px; background: rgba(0,0,0,0.8); color: white; padding: 15px; border-radius: 8px; font-family: Arial; font-size: 12px; border: 1px solid #ffffff; z-index: 100;">
+    <div style="font-weight: bold; margin-bottom: 10px;">УПРАВЛЕНИЕ:</div>
+    <div>W/A/S/D - движение</div>
+    <div>Пробел - стрельба</div>
+    <div>E - подобрать/бросить оружие</div>
+    <div>Пробел - использовать аптечку</div>
+</div>
+
+
+    <script src="Animator.js"></script>
+    <script src="Player.js"></script>
+    <script src="GameObject.js"></script>
+    <script src="Bot.js"></script>
+    <script src="Projectile.js"></script>
+    <script src="Weapon.js"></script>
+    <script src="Attack.js"></script>
+    <script src="HealthPack.js"></script>
+    <script src="Level1.js"></script>
+    <script src="Level2.js"></script>
+    <script src="Level3.js"></script>
+    <script src="Boss.js"></script>
+    <script src="Trap.js"></script>
+    <script>
+        // ==============================================
+        // БЛОК 1: ИНИЦИАЛИЗАЦИЯ КАНВАСА
+        // ==============================================
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+
+        // ==============================================
+        // БЛОК 2: ГЛОБАЛЬНЫЕ ПЕРЕМЕННЫЕ
+        // ==============================================
+        const gameObjects = [];
+        let traps = [];
+        let myPlayer;
+        let bots = [];
+        let projectiles = [];
+        let shootCooldown = 0;
+        let mySword;
+        let myBlaster;
+        let myHealthPack;
+        let botAnimator;
+        let currentLevel = 1;
+        let gameWin = false;
+        let currentLevelObject = null;
+
+        // ==============================================
+        // БЛОК 3: СОЗДАНИЕ ОБЪЕКТОВ
+        // ==============================================
+        function createObject(x, y, width, height, imagePath, isPassable) {
+            const obj = new GameObject(x, y, width, height, imagePath, isPassable);
+            gameObjects.push(obj);
+            return obj;
+        }
+
+        // Загружаем картинки для анимации игрока
+        const playerRightIdle = ['спрайты/крокогоша право.png', 'спрайты/крокогоша право 2.png'];
+        const playerRightWalk = ['спрайты/крокогоша с оружием право.png', 'спрайты/крокогоша с оружием 2.png'];
+        const playerLeftIdle = ['спрайты/крокогоша лево.png', 'спрайты/крокогоша лево 2.png'];
+        const playerLeftWalk = ['спрайты/крокогоша с оружием лево.png', 'спрайты/крокогоша с оружием лево 2.png'];
+
+        // Загружаем картинки для анимации бота
+        const botRightIdle = ['спрайты/черепаха спряталась 4 46 26.png', 'спрайты/черепаха спряталась лево 4 46 26.png'];
+        const botRightWalk = ['спрайты/черепаха ходьба 3 46 26.png', 'спрайты/черепаха ходьба 2 46 26.png'];
+        const botLeftIdle = ['спрайты/черепаха спряталась 4 46 26.png', 'спрайты/черепаха спряталась лево 4 46 26.png'];
+        const botLeftWalk = ['спрайты/черепаха ходьба лево 2 46 26.png', 'спрайты/черепаха ходьба лево 3 46 26.png'];
+
+        // ==============================================
+        // БЛОК 4: ЗАГРУЗКА УРОВНЕЙ
+        // ==============================================
+        function loadLevel(levelNumber) {
+            switch(levelNumber) {
+                case 1:
+                    currentLevelObject = new Level1();
+                    break;
+                case 2:
+                    currentLevelObject = new Level2();
+                    break;
+                case 3:
+                    currentLevelObject = new Level3();
+                    break;
+                default:
+                    alert("Поздравляем! Вы прошли всю игру!");
+                    currentLevel = 1;
+                    currentLevelObject = new Level1();
+                    break;
+            }
+            
+            if (currentLevelObject) {
+                resetLevel();
+            }
+        }
+
+        function resetLevel() {
+    // Очищаем массивы
+    bots = [];
+    projectiles = [];
+    traps = [];           // <-- ДОБАВЬТЕ ЭТУ СТРОКУ (очистка ловушек)
+    gameObjects.length = 0;
+    
+    // Создаём стены уровня
+    currentLevelObject.createWalls(gameObjects, createObject);
+
+    currentLevelObject.createTraps(traps, Trap);
+    
+    // Создаём ботов уровня
+    currentLevelObject.createBots(bots, Bot, botAnimator);
+    
+    // Устанавливаем позицию игрока
+    const startPos = currentLevelObject.getPlayerStartPosition();
+    myPlayer.x = startPos.x;
+    myPlayer.y = startPos.y;
+    
+    // Сбрасываем параметры игрока
+    myPlayer.health = myPlayer.maxHealth;
+    myPlayer.armor = myPlayer.maxArmor;
+    myPlayer.mana = myPlayer.maxMana;
+    myPlayer.hasWeapon = false;
+    myPlayer.currentWeapon = null;  // <-- Только это нужно
+    myPlayer.hasHealthPack = false;
+    
+    // Создаём оружие на позиции из уровня
+    const weaponPos = currentLevelObject.getWeaponPosition();
+    mySword = new Weapon("Автомат", 1.5, "melee", "спрайты/автомат.png", "спрайты/автомат лево.png",3,8);
+    mySword.setPosition(weaponPos.x, weaponPos.y);
+    mySword.isPickedUp = false;
+    
+    // Создаём бластер на позиции из уровня
+    const blasterPos = currentLevelObject.getBlasterPosition();
+    myBlaster = new Weapon("Бластер", 4, "ranged", "спрайты/бластер.png", "спрайты/бластер лево.png", 13, 25);
+    myBlaster.setPosition(blasterPos.x, blasterPos.y);
+    myBlaster.isPickedUp = false;
+    
+    // Создаём аптечку на позиции из уровня
+    const healthPackPos = currentLevelObject.getHealthPackPosition();
+    myHealthPack = new HealthPack(healthPackPos.x, healthPackPos.y, 30, 30, 'спрайты/аптечка.png');
+    myHealthPack.isPickedUp = false;
+    
+    shootCooldown = 0;
+}
+
+        // ==============================================
+        // БЛОК 5: ИНИЦИАЛИЗАЦИЯ ИГРЫ
+        // ==============================================
+        Promise.all([
+    Animator.loadImages([...playerRightIdle, ...playerRightWalk, ...playerLeftIdle, ...playerLeftWalk]),
+    Animator.loadImages([...botRightIdle, ...botRightWalk, ...botLeftIdle, ...botLeftWalk])
+]).then(([playerImages, botImages]) => {
+    const playerAnimator = new Animator(
+        [playerImages[0], playerImages[1]],
+        [playerImages[2], playerImages[3]],
+        [playerImages[4], playerImages[5]],
+        [playerImages[6], playerImages[7]]
+    );
+
+    botAnimator = new Animator(
+        [botImages[0], botImages[1]],
+        [botImages[2], botImages[3]],
+        [botImages[4], botImages[5]],
+        [botImages[6], botImages[7]]
+    );
+    
+    myPlayer = new Player(100, 100, 44, 44, playerAnimator, 'Player');
+    mySword = null;      // <-- Здесь
+    myBlaster = null;    // <-- Здесь
+    myHealthPack = null; // <-- Здесь
+    
+    // Загружаем первый уровень
+    loadLevel(1);
+    
+    gameLoop();
+});
+
+        // ==============================================
+        // БЛОК 6: УПРАВЛЕНИЕ С КЛАВИАТУРЫ
+        // ==============================================
+        const keysPressed = new Set();
+
+        const keyMap = {
+            'w': 'w', 'ц': 'w',
+            'a': 'a', 'ф': 'a',
+            's': 's', 'ы': 's',
+            'd': 'd', 'в': 'd'
+        };
+
+        window.addEventListener('keydown', (event) => {
+            const key = event.key.toLowerCase();
+            const mappedKey = keyMap[key];
+            if (mappedKey) {
+                keysPressed.add(mappedKey);
+                event.preventDefault();
+            }
+        });
+
+        window.addEventListener('keyup', (event) => {
+            const key = event.key.toLowerCase();
+            const mappedKey = keyMap[key];
+            if (mappedKey) {
+                keysPressed.delete(mappedKey);
+                event.preventDefault();
+            }
+        });
+
+        // Подбор и бросание предметов
+    // Подбор и бросание предметов
+window.addEventListener('keydown', (event) => {
+    const key = event.key.toLowerCase();
+    if (key === 'e' || key === 'у') {
+        
+        // === ПОДБОР ОРУЖИЯ (только если в руках НЕТ оружия) ===
+        if (!myPlayer.hasWeapon) {
+            // Пробуем подобрать бластер
+            if (myBlaster && !myBlaster.isPickedUp && myBlaster.checkCollision(myPlayer)) {
+                myBlaster.isPickedUp = true;
+                myPlayer.hasWeapon = true;
+                myPlayer.currentWeapon = myBlaster;
+                console.log("Бластер подобран!");
+            }
+            // Пробуем подобрать меч
+            else if (mySword && !mySword.isPickedUp && mySword.checkCollision(myPlayer)) {
+                mySword.isPickedUp = true;
+                myPlayer.hasWeapon = true;
+                myPlayer.currentWeapon = mySword;
+                console.log("Меч подобран!");
+            }
+        }
+        // === БРОСАНИЕ ОРУЖИЯ (только если оружие в руках ЕСТЬ) ===
+        else if (myPlayer.hasWeapon && myPlayer.currentWeapon) {
+            // Бросаем текущее оружие
+            myPlayer.currentWeapon.drop(myPlayer.x, myPlayer.y);
+            myPlayer.currentWeapon.isPickedUp = false;
+            myPlayer.hasWeapon = false;
+            myPlayer.currentWeapon = null;
+            console.log("Оружие брошено!");
+        }
+        
+        // === АПТЕЧКА (отдельная логика) ===
+        if (myHealthPack) {
+            if (myHealthPack.isPickedUp) {
+                // Бросаем аптечку
+                myHealthPack.drop(myPlayer.x, myPlayer.y);
+                myPlayer.hasHealthPack = false;
+                console.log("Аптечка брошена!");
+            } else if (myHealthPack.checkCollision(myPlayer)) {
+                // Подбираем аптечку
+                myHealthPack.isPickedUp = true;
+                myPlayer.hasHealthPack = true;
+                console.log("Аптечка подобрана!");
+            }
+        }
+    }
+});
+
+        // Обработчик на пробел (лечение и стрельба)
+        window.addEventListener('keydown', (event) => {
+            const key = event.key.toLowerCase();
+            if (key === ' ' || key === 'space') {
+                // Сначала проверяем аптечку
+                if (myPlayer && myPlayer.hasHealthPack && myPlayer.health < myPlayer.maxHealth) {
+                    const oldHealth = myPlayer.health;
+                    myPlayer.health = Math.min(myPlayer.maxHealth, myPlayer.health + 5);
+                    const healed = myPlayer.health - oldHealth;
+                    console.log(`Восстановлено ${healed} здоровья! Текущее здоровье: ${myPlayer.health}`);
+                    
+                    // Аптечка использована - удаляем
+                    myPlayer.hasHealthPack = false;
+                    myHealthPack = null;
+                } 
+                // Если нет аптечки или здоровье полное - стреляем
+                else if (myPlayer && shootCooldown <= 0 && myPlayer.health > 0 && myPlayer.hasWeapon) {
+                    if (!myPlayer.shoot(projectiles)) {
+                        console.log("❌ Недостаточно маны!");
+                    } else {
+                        shootCooldown = 30;
+                    }
+                }
+                else if (myPlayer && !myPlayer.hasWeapon) {
+                    console.log("Нет оружия!");
+                }
+                else if (myPlayer && myPlayer.hasHealthPack && myPlayer.health >= myPlayer.maxHealth) {
+                    console.log("Здоровье уже полное!");
+                }
+                event.preventDefault();
+            }
+        });
+
+        // Переход на следующий уровень по Enter
+        window.addEventListener('keydown', (event) => {
+            const key = event.key;
+            if (key === 'Enter' && gameWin) {
+                if (currentLevel >= 3) {
+                    currentLevel = 1;
+                    loadLevel(1);
+                } else {
+                    currentLevel++;
+                    loadLevel(currentLevel);
+                }
+                gameWin = false;
+                event.preventDefault();
+            }
+        });
+
+        // ==============================================
+        // БЛОК 7: ОТРИСОВКА
+        // ==============================================
+        function draw() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            
+            gameObjects.forEach(obj => {
+                obj.draw(ctx);
+            });
+
+            traps.forEach(trap => {
+                 trap.draw(ctx);
+            });
+            
+            projectiles.forEach(proj => {
+                proj.draw(ctx);
+            });
+            
+            bots.forEach(bot => {
+                if (bot.isAlive()) {
+                    bot.draw(ctx);
+                }
+            });
+
+            if (myBlaster && !myBlaster.isPickedUp) myBlaster.draw(ctx);
+            if (myPlayer) myPlayer.draw(ctx);
+            if (mySword) mySword.draw(ctx);
+            if (myHealthPack && !myHealthPack.isPickedUp) myHealthPack.draw(ctx);
+          
+            // ==============================================
+            // ПОЛОСКИ ЗДОРОВЬЯ, БРОНИ И МАНЫ
+            // ==============================================
+            if (myPlayer && myPlayer.health > 0) {
+                const barWidth = 200;
+                const barHeight = 18;
+                const posX = canvas.width - barWidth - 20;
+                let posY = 20;
+                
+                // Полоска здоровья
+                ctx.fillStyle = '#333333';
+                ctx.fillRect(posX, posY, barWidth, barHeight);
+                
+                const healthPercent = myPlayer.health / myPlayer.maxHealth;
+                const currentHealthWidth = Math.max(0, barWidth * healthPercent);
+                ctx.fillStyle = '#00cc00';
+                ctx.fillRect(posX, posY, currentHealthWidth, barHeight);
+                
+                ctx.strokeStyle = '#ffffff';
+                ctx.lineWidth = 1;
+                ctx.strokeRect(posX, posY, barWidth, barHeight);
+                
+                ctx.fillStyle = '#ffffff';
+                ctx.font = 'bold 11px Arial';
+                ctx.textAlign = 'center';
+                ctx.fillText(`❤️ ${myPlayer.health}/${myPlayer.maxHealth}`, posX + barWidth/2, posY + barHeight - 3);
+                
+                // Полоска брони
+                if (myPlayer.maxArmor > 0) {
+                    posY += barHeight + 4;
+                    const armorPercent = myPlayer.armor / myPlayer.maxArmor;
+                    const currentArmorWidth = Math.max(0, barWidth * armorPercent);
+                    
+                    ctx.fillStyle = '#333333';
+                    ctx.fillRect(posX, posY, barWidth, barHeight);
+                    
+                    ctx.fillStyle = '#3399ff';
+                    ctx.fillRect(posX, posY, currentArmorWidth, barHeight);
+                    
+                    ctx.strokeStyle = '#ffffff';
+                    ctx.strokeRect(posX, posY, barWidth, barHeight);
+                    
+                    ctx.fillStyle = '#ffffff';
+                    ctx.font = 'bold 11px Arial';
+                    ctx.fillText(`🛡️ ${myPlayer.armor}/${myPlayer.maxArmor}`, posX + barWidth/2, posY + barHeight - 3);
+                }
+                
+                // Полоска маны
+                if (myPlayer.maxMana > 0) {
+                    posY += barHeight + 4;
+                    const manaPercent = myPlayer.mana / myPlayer.maxMana;
+                    const currentManaWidth = Math.max(0, barWidth * manaPercent);
+                    
+                    ctx.fillStyle = '#333333';
+                    ctx.fillRect(posX, posY, barWidth, barHeight);
+                    
+                    ctx.fillStyle = '#9966ff';
+                    ctx.fillRect(posX, posY, currentManaWidth, barHeight);
+                    
+                    ctx.strokeStyle = '#ffffff';
+                    ctx.strokeRect(posX, posY, barWidth, barHeight);
+                    
+                    ctx.fillStyle = '#ffffff';
+                    ctx.font = 'bold 11px Arial';
+                    ctx.fillText(`✨ ${myPlayer.mana}/${myPlayer.maxMana}`, posX + barWidth/2, posY + barHeight - 3);
+                }
+                
+                ctx.textAlign = 'left';
+            }
+            
+            // Экран победы
+            if (gameWin) {
+                ctx.fillStyle = 'rgba(0, 0, 0, 0.7)';
+                ctx.fillRect(0, 0, canvas.width, canvas.height);
+                ctx.fillStyle = 'gold';
+                ctx.font = '48px Arial';
+                ctx.textAlign = 'center';
+                
+                if (currentLevel >= 3) {
+                    ctx.fillText("ВЫ ПРОШЛИ ВСЮ ИГРУ!", canvas.width/2, canvas.height/2 - 50);
+                    ctx.font = '32px Arial';
+                    ctx.fillStyle = 'white';
+                    ctx.fillText("Нажми ENTER чтобы начать заново", canvas.width/2, canvas.height/2 + 20);
+                } else {
+                    ctx.fillText(`УРОВЕНЬ ${currentLevel} ПРОЙДЕН!`, canvas.width/2, canvas.height/2 - 50);
+                    ctx.font = '32px Arial';
+                    ctx.fillStyle = 'white';
+                    ctx.fillText(`Нажми ENTER чтобы перейти на уровень ${currentLevel + 1}`, canvas.width/2, canvas.height/2 + 20);
+                }
+                
+                ctx.font = '20px Arial';
+                ctx.fillStyle = '#cccccc';
+                ctx.fillText("(Обновите страницу чтобы начать заново)", canvas.width/2, canvas.height/2 + 80);
+                ctx.textAlign = 'left';
+                return;
+            }
+            
+            // Экран поражения
+            if (myPlayer && myPlayer.health <= 0) {
+                ctx.fillStyle = 'rgba(0, 0, 0, 0.7)';
+                ctx.fillRect(0, 0, canvas.width, canvas.height);
+                ctx.fillStyle = 'red';
+                ctx.font = '48px Arial';
+                ctx.textAlign = 'center';
+                ctx.fillText("ВЫ ПРОИГРАЛИ!", canvas.width/2, canvas.height/2);
+                ctx.font = '24px Arial';
+                ctx.fillStyle = 'white';
+                ctx.fillText("Обновите страницу чтобы начать заново", canvas.width/2, canvas.height/2 + 50);
+                ctx.textAlign = 'left';
+            }
+        }
+
+        // ==============================================
+        // БЛОК 8: ДВИЖЕНИЕ И КОЛЛИЗИИ
+        // ==============================================
+        function updateMovement() {
+    if (!myPlayer) return;
+    
+    if (myPlayer.health <= 0) {
+        return;
+    }
+
+    // Обновляем состояние ловушек и проверяем урон (ТОЛЬКО ЭТО, БЕЗ ДУБЛИРОВАНИЯ)
+    traps.forEach(trap => {
+        trap.update();
+        trap.tryDamage(myPlayer);
+    });
+    
+    // Восстановление брони и маны
+    myPlayer.updateArmorRegen();
+    myPlayer.updateMana();
+    
+    let dx = 0, dy = 0;
+    const SPEED = 3;
+    
+    if (keysPressed.has('w')) dy -= SPEED;
+    if (keysPressed.has('s')) dy += SPEED;
+    if (keysPressed.has('a')) dx -= SPEED;
+    if (keysPressed.has('d')) dx += SPEED;
+    
+    if (dx !== 0 || dy !== 0) {
+        myPlayer.tryMove(dx, dy, gameObjects);
+    }
+    myPlayer.dx = dx;
+    myPlayer.dy = dy;
+    
+    myPlayer.updateAnimation(dx, dy);
+    
+    if (shootCooldown > 0) shootCooldown--;
+    
+    for (let i = 0; i < bots.length; i++) {
+        const bot = bots[i];
+        if (bot.isAlive()) {
+            bot.update(gameObjects, myPlayer, projectiles);
+        }
+    }
+    
+    for (let i = 0; i < projectiles.length; i++) {
+        projectiles[i].update();
+        
+        let hit = false;
+        
+        for (let obj of gameObjects) {
+            if (!obj.isPassable && projectiles[i].checkCollisionWithPlayer(obj)) {
+                hit = true;
+                break;
+            }
+        }
+        
+        if (hit) {
+            projectiles.splice(i, 1);
+            i--;
+            continue;
+        }
+        
+        if (myPlayer.health > 0 && projectiles[i].source === 'bot' && projectiles[i].checkCollisionWithPlayer(myPlayer)) {
+            myPlayer.takeDamage(projectiles[i].damage);
+            hit = true;
+        }
+        
+        if (!hit) {
+            for (let j = 0; j < bots.length; j++) {
+                const bot = bots[j];
+                if (bot.isAlive() && projectiles[i].source === 'player' && projectiles[i].checkCollisionWithBot(bot)) {
+                    bot.takeDamage(projectiles[i].damage);
+                    hit = true;
+                    break;
+                }
+            }
+        }
+        
+        if (hit) {
+            projectiles.splice(i, 1);
+            i--;
+            continue;
+        }
+        
+        if (projectiles[i].x + projectiles[i].width < 0 || 
+            projectiles[i].x > canvas.width ||
+            projectiles[i].y + projectiles[i].height < 0 ||
+            projectiles[i].y > canvas.height) {
+            projectiles.splice(i, 1);
+            i--;
+        }
+    }
+
+    if (mySword) {
+        mySword.update(myPlayer.x, myPlayer.y, myPlayer.animator.currentDirection);
+    }
+    
+    // Проверка победы
+    const allBotsDead = bots.length > 0 && bots.every(bot => !bot.isAlive());
+    if (allBotsDead && !gameWin && myPlayer.health > 0) {
+        gameWin = true;
+    }
+}
+
+        // ==============================================
+        // БЛОК 9: ГРАНИЦЫ КАРТЫ
+        // ==============================================
+        function checkBoundaries() {
+            if (!myPlayer) return;
+            if (myPlayer.x < 0) myPlayer.x = 0;
+            if (myPlayer.x + myPlayer.width > canvas.width) myPlayer.x = canvas.width - myPlayer.width;
+            if (myPlayer.y < 0) myPlayer.y = 0;
+            if (myPlayer.y + myPlayer.height > canvas.height) myPlayer.y = canvas.height - myPlayer.height;
+        }
+
+        // ==============================================
+        // БЛОК 10: ИГРОВОЙ ЦИКЛ
+        // ==============================================
+        function gameLoop() {
+            if (myPlayer && myPlayer.health > 0 && !gameWin) {
+                updateMovement();
+                checkBoundaries();
+            }
+            draw();
+            requestAnimationFrame(gameLoop);
+        }
+    </script>
+</body>
+</html>
